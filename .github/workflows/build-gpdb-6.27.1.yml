@@ -29,7 +29,7 @@ jobs:
           GPDB_TAG: ${{ inputs.gpdb_tag }}
         run: |
           mkdir -p work/src work/out
-          git clone --branch "${GPDB_TAG}" --depth 1 https://github.com/greenplum-db/gpdb-archive.git work/src/gpdb
+          git clone --branch "${GPDB_TAG}" --depth 1 https://github.com/warehouse-pg/warehouse-pg.git work/src/gpdb
           git clone --depth 1 https://github.com/greenplum-db/gp-xerces-archive.git work/src/gp-xerces
           curl -fSL https://github.com/facebook/zstd/releases/download/v1.5.5/zstd-1.5.5.tar.gz -o work/src/zstd-1.5.5.tar.gz
           tar -xzf work/src/zstd-1.5.5.tar.gz -C work/src
