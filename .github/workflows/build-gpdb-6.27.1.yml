@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       gpdb_tag:
-        description: "gpdb-archive Git tag or branch"
+        描述: "Git tag to build from warehouse-pg (e.g. 6.27.1 or 6.27.9-WHPG)"
         required: true
         default: "6.27.1"
       extra_configure_flags:
-        description: "Extra ./configure flags (optional, e.g. from pg_config --configure)"
+        描述: "Extra ./configure flags (optional, e.g. from pg_config --configure)"
         required: false
         default: ""
 
@@ -30,6 +30,9 @@ jobs:
         run: |
           mkdir -p work/src work/out
           git clone --branch "${GPDB_TAG}" --depth 1 https://github.com/warehouse-pg/warehouse-pg.git work/src/gpdb
+          COMMIT_SHA=$(git -C work/src/gpdb rev-parse HEAD)
+          echo "${GPDB_TAG} build commit:${COMMIT_SHA}" > work/src/gpdb/VERSION
+          cat work/src/gpdb/VERSION
           git clone --depth 1 https://github.com/greenplum-db/gp-xerces-archive.git work/src/gp-xerces
           curl -fSL https://github.com/facebook/zstd/releases/download/v1.5.5/zstd-1.5.5.tar.gz -o work/src/zstd-1.5.5.tar.gz
           tar -xzf work/src/zstd-1.5.5.tar.gz -C work/src
@@ -63,129 +66,3 @@ jobs:
           enabled=1
 
           [extras]
-          name=CentOS-7.9.2009 - Extras (Vault)
-          baseurl=http://vault.centos.org/7.9.2009/extras/x86_64/
-          gpgcheck=0
-          enabled=1
-
-          [centos-sclo-rh]
-          name=CentOS-7.9.2009 - SCLo rh (Vault)
-          baseurl=http://vault.centos.org/7.9.2009/sclo/x86_64/rh/
-          gpgcheck=0
-          enabled=1
-
-          [epel-archive]
-          name=EPEL 7 Archive
-          baseurl=https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/
-          gpgcheck=0
-          sslverify=0
-          enabled=1
-          REPO
-
-          yum clean all
-          yum install -y \
-            devtoolset-7-toolchain \
-            make cmake3 autoconf automake libtool bison flex patch which file tar gzip bzip2 rsync \
-            apr-devel apr-util-devel bzip2-devel libcurl-devel libevent-devel \
-            libxml2-devel libyaml-devel openssl-devel pam-devel \
-            perl-devel perl-ExtUtils-Embed python-devel \
-            readline-devel zlib-devel krb5-devel openldap-devel \
-            libuuid-devel
-
-          set +u
-          source /opt/rh/devtoolset-7/enable
-          set -u
-          gcc --version
-          g++ --version
-
-          mkdir -p "${TARGET_DIR}"
-
-          echo "=== 2. Build & install zstd 1.5.5 into ${TARGET_DIR} ==="
-          cd /src/zstd-1.5.5
-          make -j"${NPROC}" PREFIX="${TARGET_DIR}"
-          make install PREFIX="${TARGET_DIR}"
-
-          echo "=== 3. Build & install gp-xerces into ${TARGET_DIR} ==="
-          cd /src/gp-xerces
-          if [ ! -f configure ]; then
-            if [ -x ./reconf ]; then ./reconf; else autoreconf -fi; fi
-          fi
-          mkdir -p build && cd build
-          ../configure --prefix="${TARGET_DIR}"
-          make -j"${NPROC}"
-          make install
-
-          echo "=== 4. Configure, build & install Greenplum ${GPDB_TAG} ==="
-          cd /src/gpdb
-          export PKG_CONFIG_PATH="${TARGET_DIR}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          export LD_LIBRARY_PATH="${TARGET_DIR}/lib:${LD_LIBRARY_PATH:-}"
-
-          ./configure \
-            --prefix="${TARGET_DIR}" \
-            --enable-orca \
-            --with-perl \
-            --with-python \
-            --with-libxml \
-            --with-openssl \
-            --with-zstd \
-            --with-gssapi \
-            --with-ldap \
-            --with-pam \
-            --with-uuid=e2fs \
-            --with-includes="${TARGET_DIR}/include" \
-            --with-libraries="${TARGET_DIR}/lib" \
-            ${EXTRA_FLAGS}
-
-          make -j"${NPROC}"
-          make install
-
-          echo "=== 5. Verify binaries & collect metadata ==="
-          set +u
-          source "${TARGET_DIR}/greenplum_path.sh"
-          set -u
-
-          "${TARGET_DIR}/bin/postgres" --version | tee /out/version.txt
-          "${TARGET_DIR}/bin/pg_config" | tee /out/pg_config.txt
-          ldd "${TARGET_DIR}/bin/postgres" | tee /out/ldd_postgres.txt
-
-          if grep -q "not found" /out/ldd_postgres.txt; then
-            echo "ERROR: Missing shared library detected!"
-            exit 1
-          fi
-
-          echo "=== 6. Package tarball & sha256 ==="
-          PKG_NAME="greenplum-db-${GPDB_TAG}-centos7-x86_64.tar.gz"
-          cd /usr/local
-          tar -czf "/out/${PKG_NAME}" "greenplum-db-${GPDB_TAG}"
-          cd /out
-          sha256sum "${PKG_NAME}" > "${PKG_NAME}.sha256"
-          ls -lh "/out/${PKG_NAME}"
-          cat "/out/${PKG_NAME}.sha256"
-          EOF
-          chmod +x work/build_in_centos7.sh
-
-      - name: Run build inside CentOS 7 container
-        env:
-          GPDB_TAG: ${{ inputs.gpdb_tag }}
-          EXTRA_FLAGS: ${{ inputs.extra_configure_flags }}
-        run: |
-          docker run --rm \
-            -e GPDB_TAG="${GPDB_TAG}" \
-            -e EXTRA_FLAGS="${EXTRA_FLAGS}" \
-            -v "${PWD}/work/src:/src" \
-            -v "${PWD}/work/out:/out" \
-            -v "${PWD}/work/build_in_centos7.sh:/build_in_centos7.sh:ro" \
-            centos:7.9.2009 \
-            /bin/bash /build_in_centos7.sh
-
-      - name: Upload built package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: greenplum-db-${{ inputs.gpdb_tag }}-centos7-x86_64
-          path: |
-            work/out/greenplum-db-${{ inputs.gpdb_tag }}-centos7-x86_64.tar.gz
-            work/out/greenplum-db-${{ inputs.gpdb_tag }}-centos7-x86_64.tar.gz.sha256
-            work/out/version.txt
-            work/out/pg_config.txt
-            work/out/ldd_postgres.txt
-          retention-days: 30
